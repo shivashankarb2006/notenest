@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.vercel/
+*.log
+.DS_Store
+.env
+.env.local
+.env.*.local
+!.env.example
+backend/data/*.sqlite
+backend/data/*.sqlite-shm
+backend/data/*.sqlite-wal
+backend/data/*.db
