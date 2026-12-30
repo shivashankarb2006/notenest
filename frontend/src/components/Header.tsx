@@ -1,37 +1,23 @@
 import {
+  AlertTriangle,
+  HardDrive,
   LayoutGrid,
   List,
   Menu,
   Plus,
   Search,
-  Wifi,
-  WifiOff,
   X,
 } from 'lucide-react';
-import type { SyncStatus, ViewMode } from '../types';
+import type { StorageStatus, ViewMode } from '../types';
 
 interface HeaderProps {
   searchQuery: string;
   onSearchChange: (value: string) => void;
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
-  syncStatus: SyncStatus;
-  connectedClients: number;
+  storageStatus: StorageStatus;
   onNewNote: () => void;
   onOpenMobileSidebar: () => void;
-}
-
-function getSyncLabel(status: SyncStatus, clients: number): string {
-  switch (status) {
-    case 'connected':
-      return clients > 1 ? `Live · ${clients} tabs` : 'Live';
-    case 'reconnecting':
-      return 'Reconnecting…';
-    case 'connecting':
-      return 'Connecting…';
-    case 'offline':
-      return 'Offline';
-  }
 }
 
 export function Header({
@@ -39,12 +25,15 @@ export function Header({
   onSearchChange,
   viewMode,
   onViewModeChange,
-  syncStatus,
-  connectedClients,
+  storageStatus,
   onNewNote,
   onOpenMobileSidebar,
 }: HeaderProps) {
-  const syncLabel = getSyncLabel(syncStatus, connectedClients);
+  const isStorageActive = storageStatus === 'active';
+  const statusLabel = isStorageActive ? 'Local Storage Active' : 'Memory Mode';
+  const statusTitle = isStorageActive
+    ? 'Saved locally in your browser (localStorage) with cross-tab synchronization via BroadcastChannel'
+    : 'localStorage is unavailable; notes remain in memory for this session only';
 
   return (
     <header className="app-header">
@@ -116,17 +105,17 @@ export function Header({
 
       <div className="header-actions">
         <div
-          className={`sync-pill sync-${syncStatus}`}
+          className={`sync-pill ${isStorageActive ? 'sync-connected' : 'sync-reconnecting'}`}
           role="status"
           aria-live="polite"
-          title={`Real-time sync status: ${syncLabel}`}
+          title={statusTitle}
         >
-          {syncStatus === 'offline' ? (
-            <WifiOff size={14} aria-hidden="true" />
+          {isStorageActive ? (
+            <HardDrive size={14} aria-hidden="true" />
           ) : (
-            <Wifi size={14} aria-hidden="true" />
+            <AlertTriangle size={14} aria-hidden="true" />
           )}
-          <span>{syncLabel}</span>
+          <span>{statusLabel}</span>
         </div>
 
         <div className="view-toggle" role="group" aria-label="View options">

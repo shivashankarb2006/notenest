@@ -13,10 +13,9 @@ export const COLOUR_PRESETS: ColourPreset[] = [
 
 export const DEFAULT_COLOUR = COLOUR_PRESETS[0].hex;
 
-export const API_BASE_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
-
-export const SOCKET_URL =
-  (import.meta.env.VITE_SOCKET_URL || API_BASE_URL).replace(/\/+$/, '') || undefined;
+export const STORAGE_KEY = 'notenest-notes-v1';
+export const LEGACY_STORAGE_KEYS = ['notenest-notes', 'notenest_notes'] as const;
+export const SYNC_CHANNEL_NAME = 'notenest-notes-sync-v1';
 
 export const MAX_TITLE_LENGTH = 160;
 export const MAX_CONTENT_LENGTH = 50_000;

@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  Loader2,
-  Pin,
-  RefreshCw,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, Pin, X } from 'lucide-react';
 import { DeleteModal } from './components/DeleteModal';
 import { EmptyState } from './components/EmptyState';
 import { Header } from './components/Header';
@@ -16,25 +10,23 @@ import { ToastContainer } from './components/ToastContainer';
 import {
   createNote,
   deleteNote,
-  fetchNotes,
-  isApiConfigured,
+  exportNotes,
+  getCategories,
+  loadNotesSafe,
   updateNote,
-} from './services/api';
-import { createNoteNestSocket } from './services/socket';
+} from './services/notesService';
+import { createTabSyncClient, type TabSyncClient } from './services/tabSync';
 import type {
+  CrossTabEvent,
   NavScope,
   Note,
-  NoteDeletedPayload,
   NotePayload,
-  PresencePayload,
-  SyncStatus,
+  StorageStatus,
   ToastKind,
   ToastMessage,
   ViewMode,
 } from './types';
-import { exportNotesToMarkdown, exportNotesToPdf } from './utils/export';
 import {
-  collectTagCounts,
   filterNotes,
   mergeNoteUpsert,
   reconcileServerNotes,
@@ -42,9 +34,18 @@ import {
 } from './utils/notes';
 
 export function App() {
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const initialLoadRef = useRef<ReturnType<typeof loadNotesSafe> | null>(null);
+  if (initialLoadRef.current === null) {
+    initialLoadRef.current = loadNotesSafe();
+  }
+
+  const [notes, setNotes] = useState<Note[]>(initialLoadRef.current.notes);
+  const [storageStatus, setStorageStatus] = useState<StorageStatus>(
+    initialLoadRef.current.storageAvailable ? 'active' : 'unavailable',
+  );
+  const [storageWarning, setStorageWarning] = useState<string | null>(
+    initialLoadRef.current.warning ?? null,
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
@@ -57,13 +58,11 @@ export function App() {
   const [deletingNote, setDeletingNote] = useState<Note | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
-  const [connectedClients, setConnectedClients] = useState(1);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const deletedIdsRef = useRef<Set<string>>(new Set());
   const toastTimersRef = useRef<Map<string, number>>(new Map());
-  const hasLoadedOnceRef = useRef(false);
+  const tabSyncRef = useRef<TabSyncClient | null>(null);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -95,109 +94,50 @@ export function App() {
     };
   }, []);
 
-  const loadNotes = useCallback(async (options?: { silent?: boolean }) => {
-    if (!options?.silent) {
-      setIsLoading(true);
-    }
-    try {
-      const serverNotes = await fetchNotes();
-      setNotes((prev) => {
-        if (!hasLoadedOnceRef.current) {
-          return reconcileServerNotes([], serverNotes);
-        }
-        return reconcileServerNotes(prev, serverNotes);
-      });
-      hasLoadedOnceRef.current = true;
-      setApiError(null);
-    } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Could not load notes from the server.';
-      setApiError(message);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
+  // Notify once if notes were safely migrated from a legacy localStorage key
   useEffect(() => {
-    void loadNotes();
-  }, [loadNotes]);
-
-  // Real-time Socket.IO connection with deduplication and reconnect reconciliation
-  useEffect(() => {
-    if (!isApiConfigured()) {
-      setSyncStatus('offline');
-      return;
+    if (initialLoadRef.current?.migratedFrom) {
+      pushToast(
+        'info',
+        'Notes migrated',
+        `Imported existing notes from "${initialLoadRef.current.migratedFrom}".`,
+      );
     }
+  }, [pushToast]);
 
-    const socket = createNoteNestSocket();
+  // Cross-tab browser synchronization via BroadcastChannel + storage event fallback
+  useEffect(() => {
+    const syncClient = createTabSyncClient();
+    tabSyncRef.current = syncClient;
 
-    const handleConnect = () => {
-      setSyncStatus('connected');
-      socket.emit('presence:request');
-      // Refresh on reconnect so missed events while offline are reconciled with SQLite.
-      if (hasLoadedOnceRef.current) {
-        void loadNotes({ silent: true });
+    const unsubscribe = syncClient.subscribe((event: CrossTabEvent) => {
+      switch (event.type) {
+        case 'note:created':
+          deletedIdsRef.current.delete(event.note.id);
+          setNotes((prev) => mergeNoteUpsert(prev, event.note, deletedIdsRef.current));
+          break;
+        case 'note:updated':
+          setNotes((prev) => mergeNoteUpsert(prev, event.note, deletedIdsRef.current));
+          break;
+        case 'note:deleted':
+          deletedIdsRef.current.add(event.id);
+          setNotes((prev) => removeNoteById(prev, event.id));
+          setDeletingNote((prev) => (prev?.id === event.id ? null : prev));
+          break;
+        case 'notes:replaced':
+          setNotes((prev) => reconcileServerNotes(prev, event.notes));
+          break;
       }
-    };
-
-    const handleDisconnect = () => {
-      setSyncStatus('offline');
-    };
-
-    const handleReconnectAttempt = () => {
-      setSyncStatus('reconnecting');
-    };
-
-    const handleConnectError = () => {
-      setSyncStatus('offline');
-    };
-
-    const handleNoteCreated = (note: Note) => {
-      deletedIdsRef.current.delete(note.id);
-      setNotes((prev) => mergeNoteUpsert(prev, note, deletedIdsRef.current));
-    };
-
-    const handleNoteUpdated = (note: Note) => {
-      setNotes((prev) => mergeNoteUpsert(prev, note, deletedIdsRef.current));
-    };
-
-    const handleNoteDeleted = (payload: NoteDeletedPayload) => {
-      deletedIdsRef.current.add(payload.id);
-      setNotes((prev) => removeNoteById(prev, payload.id));
-      setDeletingNote((prev) => (prev?.id === payload.id ? null : prev));
-    };
-
-    const handlePresence = (payload: PresencePayload) => {
-      if (typeof payload?.count === 'number' && payload.count >= 1) {
-        setConnectedClients(payload.count);
-      }
-    };
-
-    socket.on('connect', handleConnect);
-    socket.on('disconnect', handleDisconnect);
-    socket.io.on('reconnect_attempt', handleReconnectAttempt);
-    socket.on('connect_error', handleConnectError);
-    socket.on('note:created', handleNoteCreated);
-    socket.on('note:updated', handleNoteUpdated);
-    socket.on('note:deleted', handleNoteDeleted);
-    socket.on('presence:count', handlePresence);
+    });
 
     return () => {
-      socket.off('connect', handleConnect);
-      socket.off('disconnect', handleDisconnect);
-      socket.io.off('reconnect_attempt', handleReconnectAttempt);
-      socket.off('connect_error', handleConnectError);
-      socket.off('note:created', handleNoteCreated);
-      socket.off('note:updated', handleNoteUpdated);
-      socket.off('note:deleted', handleNoteDeleted);
-      socket.off('presence:count', handlePresence);
-      socket.disconnect();
+      unsubscribe();
+      syncClient.destroy();
+      tabSyncRef.current = null;
     };
-  }, [loadNotes]);
+  }, []);
 
-  const tagCounts = useMemo(() => collectTagCounts(notes), [notes]);
+  const tagCounts = useMemo(() => getCategories(notes), [notes]);
   const pinnedTotal = useMemo(
     () => notes.filter((note) => note.pinned).length,
     [notes],
@@ -244,23 +184,28 @@ export function App() {
 
   const handleSaveNote = async (payload: NotePayload, existingId?: string) => {
     if (existingId) {
-      const updated = await updateNote(existingId, payload);
+      const updated = updateNote(existingId, payload);
       setNotes((prev) => mergeNoteUpsert(prev, updated, deletedIdsRef.current));
-      setApiError(null);
-      pushToast('success', 'Note updated', `"${updated.title}" saved and synced.`);
+      tabSyncRef.current?.emitNoteUpdated(updated);
+      setStorageStatus('active');
+      setStorageWarning(null);
+      pushToast('success', 'Note updated', `"${updated.title}" saved in your browser.`);
     } else {
-      const created = await createNote(payload);
+      const created = createNote(payload);
       deletedIdsRef.current.delete(created.id);
       setNotes((prev) => mergeNoteUpsert(prev, created, deletedIdsRef.current));
-      setApiError(null);
+      tabSyncRef.current?.emitNoteCreated(created);
+      setStorageStatus('active');
+      setStorageWarning(null);
       pushToast('success', 'Note created', `"${created.title}" added to your workspace.`);
     }
   };
 
-  const handleTogglePin = async (note: Note) => {
+  const handleTogglePin = (note: Note) => {
     try {
-      const updated = await updateNote(note.id, { pinned: !note.pinned });
+      const updated = updateNote(note.id, { pinned: !note.pinned });
       setNotes((prev) => mergeNoteUpsert(prev, updated, deletedIdsRef.current));
+      tabSyncRef.current?.emitNoteUpdated(updated);
       pushToast(
         'info',
         updated.pinned ? 'Note pinned' : 'Note unpinned',
@@ -269,12 +214,12 @@ export function App() {
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Unable to update pin state.';
-      setApiError(message);
+      setStorageWarning(message);
       pushToast('error', 'Pin update failed', message);
     }
   };
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = () => {
     if (!deletingNote) {
       return;
     }
@@ -282,17 +227,17 @@ export function App() {
     const target = deletingNote;
     setIsDeleting(true);
     try {
-      await deleteNote(target.id);
+      deleteNote(target.id);
       deletedIdsRef.current.add(target.id);
       setNotes((prev) => removeNoteById(prev, target.id));
+      tabSyncRef.current?.emitNoteDeleted(target.id);
       setDeletingNote(null);
-      setApiError(null);
       pushToast('success', 'Note deleted', `"${target.title}" was removed.`);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Unable to delete note.';
+      setStorageWarning(message);
       pushToast('error', 'Delete failed', message);
-      setApiError(message);
     } finally {
       setIsDeleting(false);
     }
@@ -309,7 +254,7 @@ export function App() {
   };
 
   const handleExportPdf = () => {
-    const result = exportNotesToPdf(notes);
+    const result = exportNotes('pdf', notes);
     if (!result.ok) {
       pushToast(
         result.reason === 'empty' ? 'warning' : 'error',
@@ -322,7 +267,7 @@ export function App() {
   };
 
   const handleExportMarkdown = () => {
-    const result = exportNotesToMarkdown(notes);
+    const result = exportNotes('markdown', notes);
     if (!result.ok) {
       pushToast(
         result.reason === 'empty' ? 'warning' : 'error',
@@ -348,8 +293,7 @@ export function App() {
         onSearchChange={setSearchQuery}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
-        syncStatus={syncStatus}
-        connectedClients={connectedClients}
+        storageStatus={storageStatus}
         onNewNote={handleOpenNewNote}
         onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
       />
@@ -370,19 +314,19 @@ export function App() {
         />
 
         <main className="main-content">
-          {apiError && (
-            <div className="error-banner" role="alert">
+          {storageWarning && (
+            <div className="warning-banner" role="alert">
               <div className="error-banner-text">
                 <AlertTriangle size={18} aria-hidden="true" />
-                <span>{apiError}</span>
+                <span>{storageWarning}</span>
               </div>
               <button
                 type="button"
-                className="btn btn-retry"
-                onClick={() => void loadNotes()}
+                className="icon-btn"
+                onClick={() => setStorageWarning(null)}
+                aria-label="Dismiss storage notice"
               >
-                <RefreshCw size={14} aria-hidden="true" />
-                <span>Retry</span>
+                <X size={16} />
               </button>
             </div>
           )}
@@ -392,7 +336,11 @@ export function App() {
               <h2 className="content-title">{sectionTitle}</h2>
               <p className="content-meta">
                 {visibleNotes.length} {visibleNotes.length === 1 ? 'note' : 'notes'}
-                {hasActiveFilter ? ' matching current filters' : ' stored in SQLite'}
+                {hasActiveFilter
+                  ? ' matching current filters'
+                  : storageStatus === 'active'
+                    ? ' saved in browser storage'
+                    : ' in temporary session memory'}
               </p>
             </div>
 
@@ -433,12 +381,7 @@ export function App() {
             )}
           </div>
 
-          {isLoading ? (
-            <div className="loading-state" role="status" aria-live="polite">
-              <Loader2 size={28} className="spin" aria-hidden="true" />
-              <p>Loading your notes…</p>
-            </div>
-          ) : notes.length === 0 ? (
+          {notes.length === 0 ? (
             <EmptyState
               variant="empty"
               onCreateNote={handleOpenNewNote}
@@ -479,7 +422,7 @@ export function App() {
                       viewMode={viewMode}
                       activeTag={activeTag}
                       onTagClick={handleTagClick}
-                      onTogglePin={(item) => void handleTogglePin(item)}
+                      onTogglePin={handleTogglePin}
                       onEdit={handleOpenEditNote}
                       onDelete={setDeletingNote}
                     />
@@ -505,7 +448,7 @@ export function App() {
                         viewMode={viewMode}
                         activeTag={activeTag}
                         onTagClick={handleTagClick}
-                        onTogglePin={(item) => void handleTogglePin(item)}
+                        onTogglePin={handleTogglePin}
                         onEdit={handleOpenEditNote}
                         onDelete={setDeletingNote}
                       />
@@ -523,7 +466,7 @@ export function App() {
                   viewMode={viewMode}
                   activeTag={activeTag}
                   onTagClick={handleTagClick}
-                  onTogglePin={(item) => void handleTogglePin(item)}
+                  onTogglePin={handleTogglePin}
                   onEdit={handleOpenEditNote}
                   onDelete={setDeletingNote}
                 />
@@ -551,7 +494,7 @@ export function App() {
             setDeletingNote(null);
           }
         }}
-        onConfirm={() => void handleConfirmDelete()}
+        onConfirm={handleConfirmDelete}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

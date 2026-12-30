@@ -74,7 +74,7 @@ export function DeleteModal({
 
         <p id="delete-modal-desc" className="delete-modal-body">
           Are you sure you want to delete <strong>&ldquo;{note.title}&rdquo;</strong>?
-          It will be permanently removed from SQLite and disappear from all connected browser tabs.
+          It will be permanently removed from browser storage and disappear from other open tabs.
         </p>
 
         <div className="modal-footer">

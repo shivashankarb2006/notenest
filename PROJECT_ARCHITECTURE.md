@@ -1,157 +1,99 @@
-# NoteNest — Project Architecture
+# NoteNest — Project Architecture (Frontend-Only Production Mode)
 
-## 1. High-Level System Architecture
+## 1. System Overview
 
-NoteNest uses a clean client-server full-stack architecture separating the React frontend, Express + Socket.IO backend, and persistent SQLite database file.
+NoteNest runs as a **100% self-contained client-side application** deployed on **Vercel** (`https://notenest-weld.vercel.app`). There are **no runtime backend calls**, no Express server, no SQLite/PostgreSQL database connection, and no Socket.IO server in production.
 
 ```mermaid
 flowchart LR
-  TabA["Browser Tab A (React + Vite)"] -->|"REST API (HTTP JSON)"| Server["Express + Socket.IO Server (Port 4000)"]
-  TabB["Browser Tab B (React + Vite)"] -->|"REST API (HTTP JSON)"| Server
-  Server <-->|"SQLite (sql.js WASM)"| DB[("backend/data/notenest.sqlite")]
-  Server -->|"Socket.IO Events (note:created, note:updated, note:deleted)"| TabA
-  Server -->|"Socket.IO Events (note:created, note:updated, note:deleted)"| TabB
+  TabA["Browser Tab A (React 19 + Vite)"] <-->|"notesService.ts"| LS[("localStorage: notenest-notes-v1")]
+  TabB["Browser Tab B (React 19 + Vite)"] <-->|"notesService.ts"| LS
+  TabA <-->|"BroadcastChannel (notenest-notes-sync-v1) + storage event"| TabB
+  TabA -->|"jsPDF / Blob Download"| ExportA["notenest-notes.pdf / .md"]
 ```
 
-During local development, Vite runs on `http://localhost:5173` and proxies `/notes`, `/health`, and `/socket.io` (with WebSocket upgrade support) directly to the backend on `http://localhost:4000`. This avoids cross-origin issues while preserving standalone CORS configuration for direct API clients.
+> **Note:** The earlier `backend/` directory (Express + SQLite/PostgreSQL + Socket.IO) remains in the repository strictly for academic reference and is excluded from Vercel's `frontend` build.
 
 ---
 
-## 2. Frontend Architecture (`frontend/`)
+## 2. Frontend Modules (`frontend/src/`)
 
 | File | Responsibility |
 | --- | --- |
-| `src/main.tsx` | Mounts the React 19 root inside `StrictMode`. |
-| `src/App.tsx` | Coordinates initial REST load, Socket.IO listeners, stale-update prevention, offline retry banner, filtering, CRUD handlers, modals, exports, and toast notifications. |
-| `src/constants.ts` | Defines the 8 curated card colour presets, API/Socket URL resolution, and validation limits. |
-| `src/types.ts` | Shared TypeScript interfaces (`Note`, `NotePayload`, `SyncStatus`, `ViewMode`, `ToastMessage`, `ExportResult`). |
-| `src/services/api.ts` | Typed REST client (`fetchNotes`, `createNote`, `updateNote`, `deleteNote`) with `ApiError` normalization for HTTP and network failures. |
-| `src/services/socket.ts` | Typed Socket.IO client factory configured with automatic reconnection and WebSocket/polling transports. |
-| `src/utils/notes.ts` | Pure utilities for pinned-first sorting, live search and tag filtering, tag counting, deduplicated upsert (`mergeNoteUpsert`), reconnect reconciliation (`reconcileServerNotes`), and date formatting. |
-| `src/utils/markdown.ts` | Strict URL sanitizer (`sanitizeUrl`) blocking `javascript:`, `data:`, `vbscript:`, and protocol-relative links, plus the Markdown export formatter (`formatNotesAsMarkdown`). |
-| `src/utils/export.ts` | Client-side PDF generator (`jsPDF`) and Blob-based Markdown downloader (`notenest-notes.md`), both guarded against empty note lists. |
-| `src/components/Header.tsx` | Sticky header with logo, search field, live sync pill, connected tab counter, Grid/List toggle, New Note button, and mobile drawer trigger. |
-| `src/components/Sidebar.tsx` | Library navigation (All Notes, Pinned Notes), clickable tag filter list with counts and Clear filter button, PDF/Markdown export actions, and responsive mobile drawer behavior. |
-| `src/components/NoteCard.tsx` | Colour-tinted card displaying pinned indicator, safe Markdown preview, clickable tag chips, formatted creation date, and pin/edit/delete controls. |
-| `src/components/NoteModal.tsx` | Accessible keyboard-friendly modal for creating and editing notes with Title validation, Markdown Edit/Preview tabs, formatting toolbar, tag chip input, colour swatches, and pin toggle. |
-| `src/components/MarkdownView.tsx` | Safe `react-markdown` + `remark-gfm` renderer with no raw HTML parsing, strict `urlTransform`, disabled checkboxes, and safe handling of images and blocked links. |
-| `src/components/DeleteModal.tsx` | Confirmation dialog shown before deleting any note. |
-| `src/components/EmptyState.tsx` | Contextual empty states for empty workspace, no pinned notes, and no search/tag matches. |
-| `src/components/ToastContainer.tsx` | Accessible auto-dismissing notifications for success, error, warning, and info events. |
-| `src/index.css` | Design system variables, typography, glass header, pastel card theme, Markdown prose styles, modals, and responsive breakpoints (desktop, laptop, tablet, mobile). |
+| `main.tsx` | Mounts React 19 root inside `StrictMode` and `<ErrorBoundary>`. |
+| `components/ErrorBoundary.tsx` | Catches unexpected React render errors and offers safe retry/reload without deleting stored notes. |
+| `App.tsx` | Orchestrates synchronous `loadNotesSafe()`, `tabSync` cross-tab listeners, stale-update protection (`deletedIdsRef`, version check), CRUD handlers, filters, modals, exports, and toast notifications. |
+| `constants.ts` | Defines 8 pastel colour presets, `STORAGE_KEY` (`notenest-notes-v1`), `LEGACY_STORAGE_KEYS`, `SYNC_CHANNEL_NAME`, and length limits. Zero API/backend URLs exist. |
+| `types.ts` | TypeScript interfaces for `Note`, `NotePayload`, `StorageStatus`, `CrossTabEvent`, `ViewMode`, `ToastMessage`, and `ExportResult`. |
+| `services/notesService.ts` | Complete client-side data layer implementing `getNotes()`, `createNote()`, `updateNote()`, `deleteNote()`, `getCategories()`, `saveNotes()`, `exportNotes()`, `loadNotesSafe()`, `parseStoredNotes()`, and `isStorageAvailable()`. |
+| `services/tabSync.ts` | Cross-tab browser synchronization using `BroadcastChannel` with `window` `storage` event fallback, `senderId` self-echo suppression, `eventId` deduplication, and clean unmount teardown. |
+| `utils/notes.ts` | Pure helpers for pinned-first sorting, live search across title/content/tags, tag counts, `mergeNoteUpsert()`, `reconcileServerNotes()`, `removeNoteById()`, and date formatting. |
+| `utils/markdown.ts` | Strict `sanitizeUrl()` blocking unsafe URL protocols and `formatNotesAsMarkdown()` formatter. |
+| `utils/export.ts` | Client-side multi-page vector PDF generation (`jsPDF`) and UTF-8 `Blob` Markdown downloader, both guarded when empty. |
+| `components/Header.tsx` | Logo, search bar, **`Local Storage Active`** / `Memory Mode` pill, Grid/List toggle, New Note CTA, and mobile drawer trigger. |
+| `components/Sidebar.tsx` | All Notes, Pinned Notes, clickable tag filter list with Clear filter, Export PDF/Markdown buttons, and AI-Assisted Lab badge. |
+| `components/NoteCard.tsx` | Colour-tinted card displaying pinned badge, safe Markdown preview, clickable tag chips, creation date, and pin/edit/delete actions. |
+| `components/NoteModal.tsx` | Accessible Add/Edit modal with title validation, Markdown Edit/Preview toggle, formatting toolbar, tag chips, 8 colour presets, and pin switch. |
+| `components/DeleteModal.tsx` | Confirmation dialog shown before deleting any note. |
+| `components/EmptyState.tsx` | Contextual states for empty workspace, no pinned notes, and no matching search/tag results. |
+| `components/ToastContainer.tsx` | Auto-dismissing status/error/warning notifications. |
+| `index.css` | Soft lavender/blue gradient canvas, white & pastel cards, purple primary controls, Markdown prose typography, error boundary styles, and responsive breakpoints (1920px → 360px). |
 
 ---
 
-## 3. Backend Architecture (`backend/`)
+## 3. Data Model & `localStorage` Schema
 
-| File | Responsibility |
-| --- | --- |
-| `src/config.ts` | Central configuration (`PORT`, `DB_PATH`, `CORS_ORIGINS`, limits, colour presets). |
-| `src/types.ts` | Server-side note model, input DTOs, and typed Socket.IO event contracts. |
-| `src/errors.ts` | `AppError` class, helper constructors (`validationError`, `notFoundError`), and centralized Express `errorHandler` (handles `AppError`, malformed JSON `SyntaxError`, payload size errors, CORS errors, and unexpected 500s). |
-| `src/validation.ts` | Strict request validators for note IDs, creation payloads, and update payloads (non-empty trimmed title, string content, deduplicated string tag arrays, strict `#RRGGBB` hex colour, strict boolean `pinned`, non-empty PUT payload). |
-| `src/db.ts` | `NotesDatabase` repository built on `sql.js` (SQLite 3 compiled to WebAssembly). Reads and writes a genuine SQLite database file (`backend/data/notenest.sqlite`) using atomic temp-file writes and `fs.renameSync`. |
-| `src/socket.ts` | Configures Socket.IO on the shared `http.Server`, tracks connected tab counts (`presence:count`), and exposes typed event emitters (`note:created`, `note:updated`, `note:deleted`). |
-| `src/routes/notes.ts` | Express router implementing `GET /notes`, `GET /notes/:id`, `POST /notes`, `PUT /notes/:id`, and `DELETE /notes/:id`. |
-| `src/app.ts` | Express app factory adding security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), disabling `x-powered-by`, configuring CORS, parsing JSON (`256kb` limit), mounting `/health` and `/notes`, 404 fallback, and centralized error middleware. |
-| `src/server.ts` | Async HTTP bootstrap tying together SQLite, Express, and Socket.IO with graceful `SIGINT`/`SIGTERM` shutdown. |
+Storage key: **`notenest-notes-v1`** (JSON array of `Note` objects sorted pinned-first, newest-first).
 
----
-
-## 4. Database Structure (SQLite)
-
-Table: `notes`
-
-| Column | Type | Constraints | Purpose |
-| --- | --- | --- | --- |
-| `id` | `TEXT` | `PRIMARY KEY` | Server-generated UUID (`crypto.randomUUID()`). |
-| `title` | `TEXT` | `NOT NULL` | Trimmed non-empty note title (max 160 chars). |
-| `content` | `TEXT` | `NOT NULL DEFAULT ''` | Markdown note body (max 50,000 chars). |
-| `tags` | `TEXT` | `NOT NULL DEFAULT '[]'` | JSON-serialized array of normalized lowercase tags. |
-| `colour` | `TEXT` | `NOT NULL DEFAULT '#ffffff'` | Lowercase `#RRGGBB` card background colour. |
-| `pinned` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))` | Boolean pin state stored as 0 or 1. |
-| `created_at` | `TEXT` | `NOT NULL` | Server-generated ISO 8601 creation timestamp (immutable across updates). |
-| `updated_at` | `TEXT` | `NOT NULL` | Server-maintained ISO 8601 last-modified timestamp. |
-| `version` | `INTEGER` | `NOT NULL DEFAULT 1` | Monotonic integer incremented on every update for stale-write prevention. |
-
-Index: `idx_notes_pinned_created ON notes (pinned DESC, created_at DESC)` accelerates pinned-first retrieval.
-
----
-
-## 5. REST API Contract
-
-| Method | Endpoint | Success Status | Response |
-| --- | --- | --- | --- |
-| `GET` | `/health` | `200 OK` | `{ status, service, notesCount, timestamp }` |
-| `GET` | `/notes` | `200 OK` | Array of `Note` objects ordered pinned-first, newest-first |
-| `GET` | `/notes/:id` | `200 OK` | Single `Note` object (or `404 Not Found`) |
-| `POST` | `/notes` | `201 Created` | Newly created `Note` object (broadcasts `note:created`) |
-| `PUT` | `/notes/:id` | `200 OK` | Updated `Note` object preserving `createdAt` (broadcasts `note:updated`) |
-| `DELETE` | `/notes/:id` | `200 OK` | `{ message, id }` (broadcasts `note:deleted`) |
-
-Error responses use a consistent JSON format:
-
-```json
-{
-  "error": "title is required and cannot be empty",
-  "code": "VALIDATION_ERROR",
-  "details": ["title is required and cannot be empty"]
+```ts
+interface Note {
+  id: string;        // crypto.randomUUID() with timestamp fallback
+  title: string;     // Required trimmed string (max 160 chars)
+  content: string;   // Markdown body (max 50,000 chars)
+  tags: string[];    // Deduplicated lowercase strings (max 20 tags, 32 chars each)
+  colour: string;    // Lowercase 6-digit hex (#RRGGBB)
+  pinned: boolean;   // Pinned notes always sort above unpinned notes
+  createdAt: string; // ISO 8601 timestamp (immutable on edit)
+  updatedAt: string; // ISO 8601 timestamp (advances monotonically on edit)
+  version: number;   // Incremented on every update for stale-write prevention
 }
 ```
 
----
-
-## 6. Real-Time Synchronization Flow (Socket.IO)
-
-1. Every client fetches the authoritative note list via `GET /notes` on startup.
-2. Each client opens a persistent Socket.IO connection to the backend server.
-3. On mutations (`POST`, `PUT`, `DELETE`), the backend writes to SQLite **first**, then broadcasts:
-   - `note:created` with the created `Note`
-   - `note:updated` with the updated `Note` (incremented `version`)
-   - `note:deleted` with `{ id, deletedAt }`
-4. Clients handle incoming events using idempotent helpers:
-   - `mergeNoteUpsert` deduplicates by `id`, ignores IDs already recorded in `deletedIdsRef`, and only replaces an existing note when `incoming.version > existing.version` (or equal version with newer `updatedAt`).
-   - `removeNoteById` removes the note and records its `id` in `deletedIdsRef` so late responses cannot resurrect it.
-5. On Socket.IO reconnection after a temporary disconnect or backend restart, the client automatically re-fetches `GET /notes` and reconciles state with SQLite.
-6. The React `useEffect` cleanup detaches every listener (`socket.off(...)`) and closes the socket so React `StrictMode` double-mounts never create duplicate listeners.
+### Safety & Resilience
+- **Corrupted JSON:** If `notenest-notes-v1` contains invalid JSON, `loadNotesSafe()` returns `notes: []` with a user-visible warning banner and leaves the raw entry untouched instead of silently overwriting it.
+- **Malformed Entries:** Individual corrupted note entries inside an array are skipped while valid notes are recovered and surfaced with a warning count.
+- **Legacy Migration:** Checks `notenest-notes` and `notenest_notes` **only** when `notenest-notes-v1` is absent; never overwrites valid v1 data.
+- **Minimal Writes:** Tracks `lastSerializedSnapshot` so `saveNotes()` skips redundant `localStorage.setItem()` calls.
+- **Unavailable Storage:** Falls back to an in-memory session array and switches the header indicator to **`Memory Mode`**.
 
 ---
 
-## 7. Security & Markdown Rendering
+## 4. Cross-Tab Browser Synchronization
 
-- `react-markdown` runs **without** `rehype-raw`, so raw HTML (`<script>`, `<iframe>`, `<img onerror=...>`, `<svg onload=...>`) is rendered strictly as harmless escaped text rather than executable DOM nodes.
-- No `dangerouslySetInnerHTML` is used anywhere in the application.
-- `sanitizeUrl` allows only `http:`, `https:`, `mailto:`, same-page `#` anchors, and single-slash root-relative paths (`/path`). It strips control characters and rejects `javascript:`, `data:`, `vbscript:`, and protocol-relative `//` URLs.
-- Unsafe links render as inert `<span>` text with an explanatory tooltip.
-- Markdown images render as descriptive `[Image: alt]` placeholders rather than loading untrusted external resources.
-- Backend API enforces strict input types, length caps, JSON body size limit (`256kb`), CORS allowlist, and HTTP security headers (`nosniff`, `DENY`, `strict-origin-when-cross-origin`).
+- **Primary channel:** `BroadcastChannel('notenest-notes-sync-v1')` emits `note:created`, `note:updated`, and `note:deleted` events after every `localStorage` save.
+- **Fallback channel:** `window` `storage` events catch updates written by sibling tabs in environments where `BroadcastChannel` is unavailable or fails.
+- **Loop & Duplicate Prevention:** Every tab creates a unique `senderId` and ignores its own broadcasts; incoming `eventId`s are deduplicated in a 200-entry ring buffer.
+- **Stale-Update Protection:** `mergeNoteUpsert()` ignores older `version` payloads and skips IDs recorded in `deletedIdsRef`.
+- **Important distinction:** Synchronizes tabs in the **same browser origin on the same device** — it is client-side browser sync, not server-hosted Socket.IO across separate devices.
 
 ---
 
-## 8. Export Architecture
+## 5. Markdown Rendering & Security
 
-### PDF Export (`notenest-notes.pdf`)
-- Built client-side using **jsPDF** (vector text, selectable and searchable output).
-- Renders a NoteNest cover banner with export date, total note count, and pinned count.
-- Draws colour-accented headers per note containing title, pinned status, creation date, and tags.
-- Parses note content line-by-line to render headings, bullet/numbered/task lists, blockquotes, horizontal rules, and monospace shaded code blocks with automatic word wrapping and multi-page breaks.
-- Normalizes characters outside WinAnsi encoding to avoid garbled glyphs in built-in PDF fonts.
-- Adds running footers (`NoteNest | Exported <date>` and `Page X of Y`) across all pages.
+- `react-markdown` runs with `remark-gfm` and **without** `rehype-raw`, so raw HTML (`<script>`, `<iframe>`, `<img onerror=...>`) renders strictly as escaped literal text.
+- No `dangerouslySetInnerHTML` is used anywhere in the codebase.
+- `sanitizeUrl()` permits only `http:`, `https:`, `mailto:`, `#anchor`, and single-slash `/path` URLs; rejects `javascript:`, control-character obfuscated schemes, `data:`, `vbscript:`, and `//protocol-relative` links.
+- Blocked links render as non-clickable `<span>` text with an explanatory tooltip; images render as safe `[Image: alt]` placeholders.
 
-### Markdown Export (`notenest-notes.md`)
-- Orders notes pinned-first and formats each note as:
-  ```markdown
-  # Note Title
+---
 
-  Note content.
+## 6. Deployment Architecture (Vercel)
 
-  Tags: personal, study
-
-  Pinned: Yes
-
-  Created: 29 Dec 2026, 3:30 pm
-
-  ---
-  ```
-- Preserves Markdown special characters and body text verbatim.
-- Generates a UTF-8 `Blob` (`text/markdown;charset=utf-8`), triggers browser download using a temporary anchor element, and revokes the object URL afterwards.
+- **Project:** `notenest` (`prj_WcoALP7pozik8463rQaqbPaprYWp`)
+- **Production URL:** `https://notenest-weld.vercel.app`
+- **Root Directory:** `frontend`
+- **Framework Preset:** `vite`
+- **Build Command:** `npm run build` (`tsc --noEmit && vite build`)
+- **Output Directory:** `dist`
+- **Environment Variables:** None required.
+- **Headers & SPA Rewrite:** Configured in `frontend/vercel.json` (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, SPA fallback to `/index.html`).

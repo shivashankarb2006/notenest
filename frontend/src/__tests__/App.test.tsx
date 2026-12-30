@@ -1,55 +1,9 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
-import type { Note } from '../types';
-
-type SocketHandler = (...args: unknown[]) => void;
-
-const socketHandlers = new Map<string, Set<SocketHandler>>();
-const managerHandlers = new Map<string, Set<SocketHandler>>();
-
-const mockSocket = {
-  connected: true,
-  emit: vi.fn(),
-  disconnect: vi.fn(),
-  on: vi.fn((event: string, handler: SocketHandler) => {
-    if (!socketHandlers.has(event)) socketHandlers.set(event, new Set());
-    socketHandlers.get(event)!.add(handler);
-  }),
-  off: vi.fn((event: string, handler: SocketHandler) => {
-    socketHandlers.get(event)?.delete(handler);
-  }),
-  io: {
-    on: vi.fn((event: string, handler: SocketHandler) => {
-      if (!managerHandlers.has(event)) managerHandlers.set(event, new Set());
-      managerHandlers.get(event)!.add(handler);
-    }),
-    off: vi.fn((event: string, handler: SocketHandler) => {
-      managerHandlers.get(event)?.delete(handler);
-    }),
-  },
-};
-
-function emitServerEvent(event: string, payload?: unknown) {
-  act(() => {
-    socketHandlers.get(event)?.forEach((handler) => handler(payload));
-  });
-}
-
-vi.mock('../services/socket', () => ({
-  createNoteNestSocket: () => mockSocket,
-}));
-
-const apiMocks = vi.hoisted(() => ({
-  fetchNotes: vi.fn(),
-  createNote: vi.fn(),
-  updateNote: vi.fn(),
-  deleteNote: vi.fn(),
-  isApiConfigured: vi.fn(() => true),
-}));
-
-vi.mock('../services/api', () => apiMocks);
+import { STORAGE_KEY } from '../constants';
+import { __resetStorageCacheForTests, createNote } from '../services/notesService';
 
 const exportMocks = vi.hoisted(() => ({
   exportNotesToPdf: vi.fn(() => ({ ok: true, filename: 'notenest-notes.pdf' })),
@@ -58,286 +12,168 @@ const exportMocks = vi.hoisted(() => ({
 
 vi.mock('../utils/export', () => exportMocks);
 
-const baseNotes: Note[] = [
-  {
-    id: 'note-1',
-    title: 'React Architecture',
-    content: 'Use **components** and hooks cleanly.',
-    tags: ['frontend', 'study'],
-    colour: '#e0f2fe',
-    pinned: true,
-    createdAt: '2026-12-29T08:00:00.000Z',
-    updatedAt: '2026-12-29T08:00:00.000Z',
-    version: 1,
-  },
-  {
-    id: 'note-2',
-    title: 'Express Checklist',
-    content: 'Validate incoming requests and return 404 when missing.',
-    tags: ['backend'],
-    colour: '#dcfce7',
-    pinned: false,
-    createdAt: '2026-12-28T08:00:00.000Z',
-    updatedAt: '2026-12-28T08:00:00.000Z',
-    version: 1,
-  },
-];
-
-describe('NoteNest App Integration', () => {
+describe('NoteNest Frontend-Only App', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    socketHandlers.clear();
-    managerHandlers.clear();
-    apiMocks.fetchNotes.mockResolvedValue([...baseNotes]);
+    window.localStorage.clear();
+    __resetStorageCacheForTests();
   });
 
-  it('renders fetched notes with pinned notes before unpinned notes', async () => {
+  it('loads cleanly with Local Storage Active, no fetch requests, and disabled empty exports', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
     render(<App />);
 
-    await waitFor(() => {
-      expect(screen.getByText('React Architecture')).toBeInTheDocument();
-    });
-    expect(screen.getByText('Express Checklist')).toBeInTheDocument();
-    expect(screen.getByText('Pinned', { selector: 'span.pin-badge' })).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.getByText('Local Storage Active')).toBeInTheDocument();
+    expect(screen.queryByText(/offline/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/your workspace is empty/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /export pdf/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /export markdown/i })).toBeDisabled();
+
+    fetchSpy.mockRestore();
   });
 
-  it('opens add note modal, validates empty title, previews Markdown, picks colour, and creates note', async () => {
+  it('creates a note with validation, Markdown preview, colour, tags, pinning, and survives refresh', async () => {
     const user = userEvent.setup();
-    const createdNote: Note = {
-      id: 'note-3',
-      title: 'Socket.IO Notes',
-      content: '## Real-time\nBroadcast updates.',
-      tags: ['sync'],
-      colour: '#fef9c3',
-      pinned: true,
-      createdAt: '2026-12-29T10:00:00.000Z',
-      updatedAt: '2026-12-29T10:00:00.000Z',
-      version: 1,
-    };
-    apiMocks.createNote.mockResolvedValue(createdNote);
-
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText('React Architecture')).toBeInTheDocument();
-    });
+    const { unmount } = render(<App />);
 
     await user.click(screen.getByRole('button', { name: /new note/i }));
     const dialog = screen.getByRole('dialog');
 
-    // Validation on empty title
     await user.click(within(dialog).getByRole('button', { name: /create note/i }));
     expect(within(dialog).getByRole('alert')).toHaveTextContent(/enter a note title/i);
 
-    await user.type(within(dialog).getByLabelText(/title/i), 'Socket.IO Notes');
+    await user.type(within(dialog).getByLabelText(/title/i), 'Frontend Only Note');
     await user.type(
       within(dialog).getByLabelText(/content/i),
-      '## Real-time\nBroadcast updates.',
+      '## Local First\nSaved in **browser**.',
     );
 
-    // Switch to Markdown preview tab
     await user.click(within(dialog).getByRole('tab', { name: /preview/i }));
-    expect(within(dialog).getByRole('heading', { name: 'Real-time' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Local First' })).toBeInTheDocument();
 
-    // Add tag, pick Butter colour, pin
-    await user.type(within(dialog).getByLabelText(/tags/i), 'sync{Enter}');
+    await user.type(within(dialog).getByLabelText(/tags/i), 'study{Enter}');
     await user.click(within(dialog).getByRole('radio', { name: 'Butter' }));
     await user.click(within(dialog).getByRole('switch'));
 
     await user.click(within(dialog).getByRole('button', { name: /create note/i }));
 
-    await waitFor(() => {
-      expect(apiMocks.createNote).toHaveBeenCalledWith({
-        title: 'Socket.IO Notes',
-        content: '## Real-time\nBroadcast updates.',
-        tags: ['sync'],
-        colour: '#fef9c3',
-        pinned: true,
-      });
-    });
+    expect(await screen.findByText('Frontend Only Note')).toBeInTheDocument();
+    expect(screen.getByText('Pinned', { selector: 'span.pin-badge' })).toBeInTheDocument();
 
-    expect(await screen.findByText('Socket.IO Notes')).toBeInTheDocument();
+    // Simulate page refresh
+    unmount();
+    __resetStorageCacheForTests();
+    render(<App />);
+
+    expect(screen.getByText('Frontend Only Note')).toBeInTheDocument();
+    expect(screen.getByText('Local Storage Active')).toBeInTheDocument();
   });
 
-  it('edits an existing note without duplicating it', async () => {
+  it('edits, pins/unpins, searches, filters by tag, toggles view, exports, and deletes notes', async () => {
     const user = userEvent.setup();
-    apiMocks.updateNote.mockResolvedValue({
-      ...baseNotes[1],
-      title: 'Express REST Checklist',
-      version: 2,
-      updatedAt: '2026-12-29T10:05:00.000Z',
+
+    createNote({
+      title: 'React Architecture',
+      content: 'Use components and hooks.',
+      tags: ['frontend', 'study'],
+      colour: '#e0f2fe',
+      pinned: true,
+    });
+    createNote({
+      title: 'Revision Guide',
+      content: 'Review Markdown XSS security.',
+      tags: ['security'],
+      colour: '#dcfce7',
+      pinned: false,
     });
 
     render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText('Express Checklist')).toBeInTheDocument();
-    });
 
-    await user.click(screen.getByRole('button', { name: 'Edit Express Checklist' }));
+    // Edit without duplicating
+    await user.click(screen.getByRole('button', { name: 'Edit Revision Guide' }));
     const dialog = screen.getByRole('dialog');
     const titleInput = within(dialog).getByLabelText(/title/i);
     await user.clear(titleInput);
-    await user.type(titleInput, 'Express REST Checklist');
+    await user.type(titleInput, 'Security Revision Guide');
     await user.click(within(dialog).getByRole('button', { name: /save changes/i }));
 
-    await waitFor(() => {
-      expect(apiMocks.updateNote).toHaveBeenCalledWith('note-2', expect.objectContaining({
-        title: 'Express REST Checklist',
-      }));
-    });
+    expect(screen.getByText('Security Revision Guide')).toBeInTheDocument();
+    expect(screen.queryByText('Revision Guide')).not.toBeInTheDocument();
 
-    expect(await screen.findByText('Express REST Checklist')).toBeInTheDocument();
-    expect(screen.queryByText('Express Checklist')).not.toBeInTheDocument();
-  });
-
-  it('confirms deletion and removes note from the grid', async () => {
-    const user = userEvent.setup();
-    apiMocks.deleteNote.mockResolvedValue({ message: 'Deleted', id: 'note-2' });
-
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText('Express Checklist')).toBeInTheDocument();
-    });
-
-    await user.click(screen.getByRole('button', { name: 'Delete Express Checklist' }));
-    const alertDialog = screen.getByRole('alertdialog');
-    await user.click(within(alertDialog).getByRole('button', { name: /delete note/i }));
-
-    await waitFor(() => {
-      expect(apiMocks.deleteNote).toHaveBeenCalledWith('note-2');
-    });
-    expect(screen.queryByText('Express Checklist')).not.toBeInTheDocument();
-  });
-
-  it('filters by live search and tag chips and allows clearing filters', async () => {
-    const user = userEvent.setup();
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText('React Architecture')).toBeInTheDocument();
-    });
-
-    const searchInput = screen.getByRole('searchbox', { name: /search notes/i });
-    await user.type(searchInput, 'backend');
+    // Search title/content/tag
+    const search = screen.getByRole('searchbox', { name: /search notes/i });
+    await user.type(search, 'xss');
+    expect(screen.getByText('Security Revision Guide')).toBeInTheDocument();
     expect(screen.queryByText('React Architecture')).not.toBeInTheDocument();
-    expect(screen.getByText('Express Checklist')).toBeInTheDocument();
-
     await user.click(screen.getByRole('button', { name: 'Clear search' }));
-    expect(screen.getByText('React Architecture')).toBeInTheDocument();
 
-    // Tag chip click
+    // Tag filter & clear
     await user.click(screen.getByRole('button', { name: '#study' }));
     expect(screen.getByText('React Architecture')).toBeInTheDocument();
-    expect(screen.queryByText('Express Checklist')).not.toBeInTheDocument();
-
+    expect(screen.queryByText('Security Revision Guide')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Clear filter' }));
-    expect(screen.getByText('Express Checklist')).toBeInTheDocument();
-  });
 
-  it('handles pin toggling and export buttons', async () => {
-    const user = userEvent.setup();
-    apiMocks.updateNote.mockResolvedValue({
-      ...baseNotes[1],
-      pinned: true,
-      version: 2,
-      updatedAt: '2026-12-29T10:15:00.000Z',
-    });
+    // View toggle & pin toggle
+    await user.click(screen.getByRole('button', { name: 'List view' }));
+    expect(screen.getByRole('button', { name: 'List view' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Grid view' }));
 
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText('Express Checklist')).toBeInTheDocument();
-    });
+    await user.click(screen.getByRole('button', { name: 'Pin Security Revision Guide' }));
+    expect(screen.getAllByText('Pinned', { selector: 'span.pin-badge' })).toHaveLength(2);
 
-    await user.click(screen.getByRole('button', { name: 'Pin Express Checklist' }));
-    await waitFor(() => {
-      expect(apiMocks.updateNote).toHaveBeenCalledWith('note-2', { pinned: true });
-    });
-
+    // Exports
     await user.click(screen.getByRole('button', { name: /export pdf/i }));
     expect(exportMocks.exportNotesToPdf).toHaveBeenCalledTimes(1);
-
     await user.click(screen.getByRole('button', { name: /export markdown/i }));
     expect(exportMocks.exportNotesToMarkdown).toHaveBeenCalledTimes(1);
+
+    // Delete with confirmation
+    await user.click(screen.getByRole('button', { name: 'Delete Security Revision Guide' }));
+    const confirmDialog = screen.getByRole('alertdialog');
+    await user.click(within(confirmDialog).getByRole('button', { name: /delete note/i }));
+    expect(screen.queryByText('Security Revision Guide')).not.toBeInTheDocument();
   });
 
-  it('disables exports and shows helpful empty message when there are no notes', async () => {
-    apiMocks.fetchNotes.mockResolvedValue([]);
+  it('synchronizes updates from another browser tab via storage events without duplicates', () => {
     render(<App />);
 
-    await waitFor(() => {
-      expect(screen.getByText(/your workspace is empty/i)).toBeInTheDocument();
-    });
-
-    expect(screen.getByRole('button', { name: /export pdf/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /export markdown/i })).toBeDisabled();
-    expect(screen.getByText(/there are no notes to export yet/i)).toBeInTheDocument();
-  });
-
-  it('synchronizes real-time socket events without duplicates and ignores stale updates', async () => {
-    render(<App />);
-    await waitFor(() => {
-      expect(screen.getByText('React Architecture')).toBeInTheDocument();
-    });
-
-    const syncedNote: Note = {
-      id: 'note-remote',
-      title: 'From Tab B',
-      content: 'Live synced note',
-      tags: ['remote'],
+    const remoteNote = {
+      id: 'tab-b-1',
+      title: 'Created in Tab B',
+      content: 'Synced cross-tab',
+      tags: ['sync'],
       colour: '#ede9fe',
       pinned: false,
-      createdAt: '2026-12-29T11:00:00.000Z',
-      updatedAt: '2026-12-29T11:00:00.000Z',
+      createdAt: '2026-12-30T02:00:00.000Z',
+      updatedAt: '2026-12-30T02:00:00.000Z',
       version: 1,
     };
 
-    // Emit duplicate note:created events
-    emitServerEvent('note:created', syncedNote);
-    emitServerEvent('note:created', syncedNote);
-
-    await waitFor(() => {
-      expect(screen.getAllByText('From Tab B')).toHaveLength(1);
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: STORAGE_KEY,
+          newValue: JSON.stringify([remoteNote]),
+        }),
+      );
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: STORAGE_KEY,
+          newValue: JSON.stringify([remoteNote]),
+        }),
+      );
     });
 
-    // Apply newer update (version 2)
-    emitServerEvent('note:updated', {
-      ...syncedNote,
-      title: 'From Tab B v2',
-      version: 2,
-      updatedAt: '2026-12-29T11:01:00.000Z',
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText('From Tab B v2')).toBeInTheDocument();
-    });
-
-    // Send stale update (version 1) -> must be ignored
-    emitServerEvent('note:updated', {
-      ...syncedNote,
-      title: 'Stale Overwrite Attempt',
-      version: 1,
-      updatedAt: '2026-12-29T11:00:00.000Z',
-    });
-
-    expect(screen.getByText('From Tab B v2')).toBeInTheDocument();
-    expect(screen.queryByText('Stale Overwrite Attempt')).not.toBeInTheDocument();
-
-    // Delete event removes it
-    emitServerEvent('note:deleted', {
-      id: 'note-remote',
-      deletedAt: '2026-12-29T11:02:00.000Z',
-    });
-
-    await waitFor(() => {
-      expect(screen.queryByText('From Tab B v2')).not.toBeInTheDocument();
-    });
+    expect(screen.getAllByText('Created in Tab B')).toHaveLength(1);
   });
 
-  it('shows retry banner when backend API fails to respond', async () => {
-    apiMocks.fetchNotes.mockRejectedValue(new Error('Unable to reach the NoteNest server.'));
+  it('displays a graceful warning banner when stored JSON is corrupted', () => {
+    window.localStorage.setItem(STORAGE_KEY, '{corrupted');
     render(<App />);
 
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(/unable to reach the notenest server/i);
-    });
-    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/corrupted/i);
+    expect(screen.queryByText(/unexpected token/i)).not.toBeInTheDocument();
   });
 });

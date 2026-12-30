@@ -1,23 +1,26 @@
 # NoteNest — Two Minds, One AI
 
-**Collaborative AI-Assisted Note-Taking Application**
+**Collaborative AI-Assisted Note-Taking Application (Frontend-Only Production Build)**
 *AI-Assisted Software Development Lab — Program 08*
 
-NoteNest is a full-stack, real-time note-taking dashboard built with React, TypeScript, Express, Socket.IO, and SQLite. It supports creating, editing, pinning, colour-coding, tagging, searching, safely previewing GitHub Flavoured Markdown, exporting notes to PDF and Markdown, and instant synchronization across multiple browser tabs.
+- **Live Production Website:** https://notenest-weld.vercel.app
+- **GitHub Repository:** https://github.com/shivashankarb2006/notenest
+
+NoteNest is a self-contained, responsive Markdown note-taking dashboard built with **React 19, TypeScript, and Vite**. It persists notes directly in the browser using **`localStorage` (`notenest-notes-v1`)**, synchronizes changes across open browser tabs via the **`BroadcastChannel` API** (with `storage` event fallback), safely renders GitHub Flavoured Markdown, and exports all notes to **PDF** and **Markdown** completely client-side — with **zero backend or database setup required**.
+
+> **Historical Backend Reference:** The original Express + SQLite/PostgreSQL + Socket.IO server from earlier lab iterations is preserved untouched inside `backend/` for reference only. It is **not** required or used by the production frontend deployed at `https://notenest-weld.vercel.app`.
 
 ---
 
 ## Features
 
-- **Full CRUD REST API** (`GET`, `POST`, `PUT`, `DELETE`) with strict validation and centralized error handling.
-- **Persistent SQLite Storage** (`backend/data/notenest.sqlite` via `sql.js`) — notes survive server restarts.
-- **Real-Time Multi-Tab Sync** powered by **Socket.IO** (`note:created`, `note:updated`, `note:deleted`) with reconnect reconciliation, connected-tab count indicator, and version-based stale-update protection.
-- **Modern Card Dashboard** with 8 soft pastel colour presets, Grid and List views, responsive sidebar drawer, and smooth transitions.
-- **Pin to Top** — pinned notes always appear above unpinned notes across all views, searches, and tag filters.
-- **Clickable Tag Chips & Live Search** — case-insensitive search across titles, content, and tags; filter by any tag chip with one-click clear.
-- **Safe Markdown Editor & Preview** — Edit/Preview toggle, formatting toolbar, full GitHub Flavoured Markdown (`react-markdown` + `remark-gfm`), raw HTML disabled, `dangerouslySetInnerHTML` avoided, and strict URL scheme sanitization (`javascript:`, `data:`, `vbscript:` blocked).
-- **Exports** — client-side multi-page PDF export (`notenest-notes.pdf` via `jsPDF`) and Blob-based Markdown export (`notenest-notes.md`), both safely guarded when no notes exist.
-- **Accessible & Resilient UX** — keyboard Escape closing for modals, inline form validation, delete confirmation dialogs, offline retry banner, and toast notifications.
+- **100% Frontend-Only & Offline-Ready** — runs purely in the browser with no REST API, no Render server, and no external database dependency (`Local Storage Active` indicator in the header).
+- **Robust `localStorage` Persistence (`notenest-notes-v1`)** — instant load/save, UUID generation, schema validation, safe handling of corrupted JSON (never wipes raw browser data silently), legacy storage-key migration, and minimal redundant writes.
+- **Cross-Tab Browser Synchronization** — real-time sync between open tabs on the same origin using **`BroadcastChannel`** + **`storage` event fallback** (with self-echo suppression, event deduplication, and version/timestamp stale-update protection). *Note: this is browser-level cross-tab sync, not server-based Socket.IO.*
+- **Full Note Management** — create, edit, delete (with confirmation dialog), pin/unpin (pinned notes always appear first), 8 soft pastel colour presets, clickable tag chips, live case-insensitive search (titles, content, tags), and Grid/List view toggle.
+- **Safe Markdown Editor & Preview** — Edit/Preview toggle, formatting toolbar, and GitHub Flavoured Markdown (`react-markdown` + `remark-gfm`). Raw HTML is disabled, `dangerouslySetInnerHTML` is unused, and `sanitizeUrl` blocks `javascript:`, `data:`, `vbscript:`, and protocol-relative `//` URLs.
+- **Client-Side Exports** — multi-page formatted PDF export (`notenest-notes.pdf` via `jsPDF`) and UTF-8 Blob Markdown export (`notenest-notes.md`), both safely disabled when there are 0 notes.
+- **Resilient UX & Accessibility** — React `ErrorBoundary`, keyboard Escape closing for modals, inline validation alerts, accessible labels, responsive mobile slide-over drawer, and toast notifications.
 
 ---
 
@@ -25,147 +28,75 @@ NoteNest is a full-stack, real-time note-taking dashboard built with React, Type
 
 | Layer | Technologies |
 | --- | --- |
-| **Frontend** | React 19, TypeScript, Vite 6, CSS3, Lucide React |
-| **Backend** | Node.js, Express 4, TypeScript, `tsx` |
-| **Real-Time** | Socket.IO 4 (`socket.io` & `socket.io-client`) |
-| **Database** | SQLite (`sql.js` WebAssembly engine — real `.sqlite` file, zero C++ build tools) |
-| **Markdown** | `react-markdown`, `remark-gfm` |
-| **Export** | `jspdf` (PDF), Web `Blob` & Object URL (Markdown) |
-| **Testing** | Vitest, React Testing Library, Supertest, `socket.io-client` |
+| **UI Framework** | React 19, TypeScript 5.8, Vite 6 |
+| **Styling & Icons** | CSS3 design system (light lavender/blue theme), Lucide React |
+| **Persistence** | Browser `localStorage` (`notenest-notes-v1`) |
+| **Cross-Tab Sync** | Web `BroadcastChannel` API + `window` `storage` event fallback |
+| **Markdown & Security** | `react-markdown`, `remark-gfm`, custom `sanitizeUrl()` |
+| **Exports** | `jsPDF` (vector multi-page PDF), Web `Blob` & Object URL (`.md`) |
+| **Testing** | Vitest 3, React Testing Library, `@testing-library/user-event`, `jsdom` |
+| **Hosting** | Vercel (`https://notenest-weld.vercel.app`, root directory: `frontend`) |
 
 ---
 
-## Project Structure
+## Architecture Overview
 
 ```text
-P8/
-├── package.json                 # Convenience scripts for backend & frontend
-├── backend/                     # Express + Socket.IO + SQLite API
-│   ├── src/                     # server, app, db, validation, errors, socket, routes
-│   ├── tests/                   # Supertest API + Socket.IO real-time tests
-│   └── data/notenest.sqlite     # Auto-created persistent SQLite database
-├── frontend/                    # React + TypeScript + Vite dashboard
-│   ├── src/components/          # Header, Sidebar, NoteCard, NoteModal, MarkdownView, etc.
-│   ├── src/services/            # REST API client & Socket.IO manager
-│   ├── src/utils/               # Sorting/filtering, URL sanitizer, PDF & MD export
-│   └── src/__tests__/           # UI, XSS security, and export tests
-├── PROJECT_ARCHITECTURE.md
-├── PROMPT_LOG.md
-├── TESTING_REPORT.md
-├── PAIR_PROGRAMMING_REPORT.md
-├── LAB_RECORD.md
-└── VIVA_PREPARATION.md
+Tab A (React + TypeScript)                 Tab B (React + TypeScript)
+  notesService.ts                            notesService.ts
+        │                                          │
+        ├──► localStorage ("notenest-notes-v1") ◄──┤
+        │                                          │
+        └──► BroadcastChannel + storage event ─────┘
 ```
+
+All note operations go through [frontend/src/services/notesService.ts](frontend/src/services/notesService.ts) (`getNotes`, `createNote`, `updateNote`, `deleteNote`, `getCategories`, `saveNotes`, `exportNotes`). Cross-tab updates flow through [frontend/src/services/tabSync.ts](frontend/src/services/tabSync.ts).
 
 ---
 
-## Installation & Setup
+## Local Development
 
 ### Prerequisites
-- **Node.js** 18+ (tested with Node.js v22.23.2 and npm 10.9.8)
+- **Node.js** 18+
 
-### 1. Install Dependencies
+### Commands
 
-From the project root (`P8/`):
-
-```bash
-npm run install:all
-```
-
-Or install each directory separately:
+From `P8/`:
 
 ```bash
-npm --prefix backend install
+# Install frontend dependencies
 npm --prefix frontend install
+
+# Start Vite dev server (no backend terminal needed)
+npm --prefix frontend run dev
+
+# Typecheck
+npm --prefix frontend run typecheck
+
+# Run automated tests
+npm --prefix frontend test
+
+# Build production bundle to frontend/dist
+npm --prefix frontend run build
 ```
 
-### 2. Start the Backend Server (Terminal 1)
-
-```bash
-npm run dev:backend
-```
-
-- Runs on `http://localhost:4000`
-- Automatically creates `backend/data/notenest.sqlite` on startup
-- Health check: `http://localhost:4000/health`
-
-### 3. Start the Frontend Dev Server (Terminal 2)
-
-```bash
-npm run dev:frontend
-```
-
-- Runs on `http://localhost:5173` (if port `5173` is already in use, Vite automatically selects the next port such as `5174`, which is also allowed in backend CORS defaults)
-- Proxies `/notes`, `/health`, and `/socket.io` (WebSocket) to `http://localhost:4000`
-
-### 4. Production Build
-
-```bash
-npm run build
-```
-
-To run the compiled backend production build:
-
-```bash
-npm --prefix backend start
-```
-
-### 5. Run Automated Tests
-
-```bash
-npm test
-```
-
-Or individually:
-
-```bash
-npm run test:backend
-npm run test:frontend
-```
-
----
-
-## REST API Endpoints
-
-| Method | Path | Purpose | Status Codes |
-| --- | --- | --- | --- |
-| `GET` | `/health` | Server health & note count | `200` |
-| `GET` | `/notes` | Retrieve all notes (pinned first) | `200` |
-| `GET` | `/notes/:id` | Retrieve a single note | `200`, `400`, `404` |
-| `POST` | `/notes` | Create a new note | `201`, `400` |
-| `PUT` | `/notes/:id` | Update note (preserves `createdAt`) | `200`, `400`, `404` |
-| `DELETE` | `/notes/:id` | Delete a note | `200`, `400`, `404` |
-
-### Note Data Model
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "title": "Sprint Planning",
-  "content": "# Agenda\n\n- Review backlog\n- Assign tasks",
-  "tags": ["work", "planning"],
-  "colour": "#fef9c3",
-  "pinned": true,
-  "createdAt": "2026-12-29T10:00:00.000Z",
-  "updatedAt": "2026-12-29T10:00:00.000Z",
-  "version": 1
-}
-```
-
----
-
-## Real-Time Synchronization
-
-When you open NoteNest in **two browser tabs** (`http://localhost:5173`):
-1. Creating a note in Tab A saves to SQLite, broadcasts `note:created`, and immediately displays it in Tab B.
-2. Editing or pinning a note in Tab B saves to SQLite (incrementing `version`), broadcasts `note:updated`, and refreshes Tab A automatically.
-3. Deleting a note in Tab A removes it from SQLite, broadcasts `note:deleted`, and removes it from Tab B automatically.
-4. No `localStorage` or browser storage events are used. Reconnecting after a network interruption automatically re-fetches `GET /notes`.
+No environment variables are required for local development or Vercel production deployment.
 
 ---
 
 ## Exporting Notes
 
-- **PDF Export (`notenest-notes.pdf`)**: Click **Export PDF** in the sidebar. Produces a formatted multi-page PDF with cover banner, export date, colour-accented note headers, pinned status, tags, creation dates, Markdown-styled body text/code blocks, and page numbers.
-- **Markdown Export (`notenest-notes.md`)**: Click **Export Markdown** in the sidebar. Downloads a UTF-8 Markdown file with each note separated by `---` and special characters preserved verbatim.
-- When there are **0 notes**, both buttons are disabled and a clear message informs you that there are no notes to export yet.
+- **PDF Export (`notenest-notes.pdf`):** Click **Export PDF** in the sidebar. Generates a multi-page selectable-text PDF with cover banner, export date, colour-accented note headers, tags, pinned status, creation dates, Markdown-styled content & code blocks, and page footers.
+- **Markdown Export (`notenest-notes.md`):** Click **Export Markdown** in the sidebar. Downloads a UTF-8 Markdown file with `# Title`, verbatim content/special characters, `Tags:`, `Pinned: Yes/No`, `Created:`, and `---` separators.
+
+---
+
+## Project Documentation
+
+- [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) — Frontend-only architecture, storage model, cross-tab sync, Markdown security, and export design
+- [PROJECT_AUDIT_REPORT.md](PROJECT_AUDIT_REPORT.md) — Root-cause investigation of the original production JSON parse error
+- [TESTING_REPORT.md](TESTING_REPORT.md) — Actual executed test cases and verification results
+- [PROMPT_LOG.md](PROMPT_LOG.md) — Honest record of the AI-assisted development and refactoring stages
+- [PAIR_PROGRAMMING_REPORT.md](PAIR_PROGRAMMING_REPORT.md) — Asha / Ravi / AI role model and review notes
+- [LAB_RECORD.md](LAB_RECORD.md) — Lab record, screenshots checklist, and reflection
+- [VIVA_PREPARATION.md](VIVA_PREPARATION.md) — Beginner-friendly viva Q&A

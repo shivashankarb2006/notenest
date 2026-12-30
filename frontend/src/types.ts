@@ -18,15 +18,6 @@ export interface NotePayload {
   pinned: boolean;
 }
 
-export interface NoteDeletedPayload {
-  id: string;
-  deletedAt: string;
-}
-
-export interface PresencePayload {
-  count: number;
-}
-
 export interface ColourPreset {
   name: string;
   hex: string;
@@ -36,7 +27,7 @@ export interface ColourPreset {
 
 export type ViewMode = 'grid' | 'list';
 export type NavScope = 'all' | 'pinned';
-export type SyncStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
+export type StorageStatus = 'active' | 'unavailable';
 export type ToastKind = 'success' | 'error' | 'warning' | 'info';
 
 export interface ToastMessage {
@@ -52,3 +43,20 @@ export interface ExportResult {
   reason?: 'empty' | 'error';
   message?: string;
 }
+
+export type CrossTabEvent =
+  | { type: 'note:created'; eventId: string; senderId: string; note: Note }
+  | { type: 'note:updated'; eventId: string; senderId: string; note: Note }
+  | {
+      type: 'note:deleted';
+      eventId: string;
+      senderId: string;
+      id: string;
+      deletedAt: string;
+    }
+  | {
+      type: 'notes:replaced';
+      eventId: string;
+      senderId: string;
+      notes: Note[];
+    };

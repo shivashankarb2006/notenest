@@ -252,7 +252,7 @@ export function NoteModal({
             </h2>
             <p className="modal-subtitle">
               {editingNote
-                ? 'Updates save to SQLite and sync across open tabs instantly.'
+                ? 'Updates save to browser storage and sync across open tabs.'
                 : 'Supports GitHub Flavoured Markdown, tags, colours, and pinning.'}
             </p>
           </div>
