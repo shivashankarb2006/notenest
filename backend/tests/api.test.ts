@@ -32,12 +32,15 @@ describe('NoteNest REST API', () => {
     return { app, db, dbPath };
   }
 
-  it('GET /health returns ok status and note count', async () => {
+  it('GET /health returns ok status, connected database, and note count', async () => {
     const { app, db } = await setupTestApp();
     try {
       const res = await request(app).get('/health');
       expect(res.status).toBe(200);
       expect(res.body.status).toBe('ok');
+      expect(res.body.service).toBe('NoteNest API');
+      expect(res.body.database).toBe('connected');
+      expect(res.body.databaseEngine).toBe('sqlite');
       expect(res.body.notesCount).toBe(0);
     } finally {
       db.close();

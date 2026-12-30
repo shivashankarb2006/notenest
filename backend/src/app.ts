@@ -51,15 +51,21 @@ export function createApp({
       res.status(200).json({
         status: 'ok',
         service: 'NoteNest API',
-        database: db.engine,
+        database: 'connected',
+        databaseEngine: db.engine,
         notesCount,
         timestamp: new Date().toISOString(),
       });
-    } catch {
+    } catch (err) {
+      console.error(
+        '[NoteNest Health Check Error]',
+        err instanceof Error ? err.message : 'Database ping failed',
+      );
       res.status(503).json({
         status: 'error',
         service: 'NoteNest API',
-        database: db.engine,
+        database: 'disconnected',
+        databaseEngine: db.engine,
         timestamp: new Date().toISOString(),
       });
     }

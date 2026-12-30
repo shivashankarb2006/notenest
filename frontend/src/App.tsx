@@ -17,6 +17,7 @@ import {
   createNote,
   deleteNote,
   fetchNotes,
+  isApiConfigured,
   updateNote,
 } from './services/api';
 import { createNoteNestSocket } from './services/socket';
@@ -125,6 +126,11 @@ export function App() {
 
   // Real-time Socket.IO connection with deduplication and reconnect reconciliation
   useEffect(() => {
+    if (!isApiConfigured()) {
+      setSyncStatus('offline');
+      return;
+    }
+
     const socket = createNoteNestSocket();
 
     const handleConnect = () => {

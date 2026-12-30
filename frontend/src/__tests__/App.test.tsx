@@ -46,6 +46,7 @@ const apiMocks = vi.hoisted(() => ({
   createNote: vi.fn(),
   updateNote: vi.fn(),
   deleteNote: vi.fn(),
+  isApiConfigured: vi.fn(() => true),
 }));
 
 vi.mock('../services/api', () => apiMocks);
